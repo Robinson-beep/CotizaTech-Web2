@@ -1,19 +1,55 @@
 // =========================================================================
-// COTIZATECH - CONEXIÓN EN TIEMPO REAL CON SUPABASE PARA VERCEL
+// COTIZATECH - VERSIÓN AUTOCONTENIDA PARA VERCEL (PERSISTENCIA LOCALSTORAGE)
 // =========================================================================
-const SUPABASE_URL = 'https://wmdyurfnqpbddgkcxxhl.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_9Y-zvgA87TNqyBxcoQeF3g_QEPxfobt';
 
-const HEADERS_DB = {
-    'apikey': SUPABASE_KEY,
-    'Content-Type': 'application/json',
-    'Prefer': 'return=representation'
+const STORAGE_KEYS = {
+    AUTH: 'cotizatech_auth_v1',
+    EQUIPOS: 'cotizatech_equipos_v1',
+    COTIZACIONES: 'cotizatech_cotizaciones_v1'
 };
+
+const EQUIPOS_INICIALES = [
+    { id: 1, sku: 'COMP-001', categoria: 'Laptop', marca: 'Dell', modelo: 'XPS 13', precio_unitario: 1200.00, stock: 10 },
+    { id: 2, sku: 'COMP-002', categoria: 'Laptop', marca: 'HP', modelo: 'Spectre x360', precio_unitario: 1100.00, stock: 15 },
+    { id: 3, sku: 'COMP-003', categoria: 'Laptop', marca: 'Apple', modelo: 'MacBook Pro', precio_unitario: 2000.00, stock: 8 },
+    { id: 4, sku: 'COMP-004', categoria: 'Desktop', marca: 'Lenovo', modelo: 'ThinkCentre M720', precio_unitario: 800.00, stock: 20 },
+    { id: 5, sku: 'COMP-005', categoria: 'Desktop', marca: 'Acer', modelo: 'Aspire TC-895', precio_unitario: 650.00, stock: 25 },
+    { id: 6, sku: 'COMP-006', categoria: 'Monitor', marca: 'Samsung', modelo: 'Odyssey G7', precio_unitario: 550.00, stock: 30 },
+    { id: 7, sku: 'COMP-007', categoria: 'Monitor', marca: 'LG', modelo: 'UltraGear 27GL850-B', precio_unitario: 400.00, stock: 35 },
+    { id: 8, sku: 'COMP-008', categoria: 'Printer', marca: 'Brother', modelo: 'HL-L2350DW', precio_unitario: 150.00, stock: 40 },
+    { id: 9, sku: 'COMP-009', categoria: 'Printer', marca: 'Canon', modelo: 'PIXMA TR4520', precio_unitario: 120.00, stock: 45 },
+    { id: 10, sku: 'COMP-010', categoria: 'Router', marca: 'TP-Link', modelo: 'Archer A7', precio_unitario: 60.00, stock: 50 }
+];
 
 let inventarioGlobal = [];
 let carrito = new Map();
 let modalEquipoBS = null;
 let modalHistorialBS = null;
+
+function inicializarStorage() {
+    if (!localStorage.getItem(STORAGE_KEYS.EQUIPOS)) {
+        localStorage.setItem(STORAGE_KEYS.EQUIPOS, JSON.stringify(EQUIPOS_INICIALES));
+    }
+    if (!localStorage.getItem(STORAGE_KEYS.COTIZACIONES)) {
+        localStorage.setItem(STORAGE_KEYS.COTIZACIONES, JSON.stringify([]));
+    }
+}
+
+function obtenerEquiposStorage() {
+    return JSON.parse(localStorage.getItem(STORAGE_KEYS.EQUIPOS) || '[]');
+}
+
+function guardarEquiposStorage(lista) {
+    localStorage.setItem(STORAGE_KEYS.EQUIPOS, JSON.stringify(lista));
+}
+
+function obtenerCotizacionesStorage() {
+    return JSON.parse(localStorage.getItem(STORAGE_KEYS.COTIZACIONES) || '[]');
+}
+
+function guardarCotizacionesStorage(lista) {
+    localStorage.setItem(STORAGE_KEYS.COTIZACIONES, JSON.stringify(lista));
+}
 
 function escaparHTML(texto) {
     return String(texto ?? '')
@@ -24,7 +60,15 @@ function escaparHTML(texto) {
         .replace(/'/g, '&#039;');
 }
 
+function obtenerFechaActual() {
+    const ahora = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    return `${ahora.getFullYear()}-${pad(ahora.getMonth() + 1)}-${pad(ahora.getDate())} ${pad(ahora.getHours())}:${pad(ahora.getMinutes())}:${pad(ahora.getSeconds())}`;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
+    inicializarStorage();
+
     if (document.getElementById('tablaEquipos')) {
         const elModalEq = document.getElementById('modalEquipo');
         const elModalHist = document.getElementById('modalHistorial');
@@ -37,26 +81,16 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 function cerrarSesion() {
-    localStorage.removeItem('cotizatech_auth_v1');
+    localStorage.removeItem(STORAGE_KEYS.AUTH);
     window.location.href = 'index.html';
 }
 
 // =========================================================================
-// CRUD DE INVENTARIO EN LA NUBE (SUPABASE)
+// CRUD DE INVENTARIO
 // =========================================================================
-async function cargarEquipos() {
-    try {
-        const res = await fetch(`${SUPABASE_URL}/rest/v1/equipos?select=*&order=id.desc`, {
-            headers: HEADERS_DB
-        });
-        if (!res.ok) throw new Error('Error al leer equipos');
-        inventarioGlobal = await res.json();
-        renderizarTabla(inventarioGlobal);
-    } catch (err) {
-        console.error(err);
-        document.getElementById('tablaEquipos').innerHTML =
-            '<tr><td colspan="5" class="text-center text-danger">Error conectando con la base de datos en la nube.</td></tr>';
-    }
+function cargarEquipos() {
+    inventarioGlobal = obtenerEquiposStorage();
+    renderizarTabla(inventarioGlobal);
 }
 
 function renderizarTabla(arrayEquipos) {
@@ -64,47 +98,52 @@ function renderizarTabla(arrayEquipos) {
     if (!tbody) return;
 
     if (arrayEquipos.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">No se encontraron equipos.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-4">No se encontraron equipos en el inventario.</td></tr>';
         return;
     }
 
-    tbody.innerHTML = arrayEquipos.map(eq => {
+    let html = '';
+    arrayEquipos.forEach(eq => {
         const sinStock = Number(eq.stock) <= 0;
-        return `
+        html += `
             <tr>
-                <td class="fw-bold">${escaparHTML(eq.sku)}</td>
+                <td><span class="mono-code fw-bold">${escaparHTML(eq.sku)}</span></td>
                 <td>
-                    <span class="badge bg-secondary me-2">${escaparHTML(eq.categoria)}</span>
-                    ${escaparHTML(eq.marca)} ${escaparHTML(eq.modelo)}
+                    <div class="fw-semibold text-dark">${escaparHTML(eq.marca)} ${escaparHTML(eq.modelo)}</div>
+                    <span class="badge bg-light text-secondary border" style="font-size: 0.7rem;">${escaparHTML(eq.categoria)}</span>
                 </td>
-                <td class="text-success fw-bold">$${Number(eq.precio_unitario).toFixed(2)}</td>
-                <td>${Number(eq.stock)} unid.</td>
-                <td class="text-center">
-                    <button class="btn btn-sm btn-success me-1" title="Agregar al carrito" ${sinStock ? 'disabled' : ''} onclick="agregarAlCarrito(${eq.id})">
+                <td class="text-success fw-bold" style="font-family: 'JetBrains Mono', monospace;">$${Number(eq.precio_unitario).toFixed(2)}</td>
+                <td><span class="small fw-semibold ${sinStock ? 'text-danger' : 'text-muted'}">${Number(eq.stock)} unid.</span></td>
+                <td class="text-end text-nowrap">
+                    <button class="btn btn-sm btn-success me-1 rounded-2" title="Agregar al carrito" ${sinStock ? 'disabled' : ''} onclick="agregarAlCarrito(${eq.id})">
                         <i class="bi bi-cart-plus"></i>
                     </button>
-                    <button class="btn btn-sm btn-outline-secondary me-1" title="Editar" onclick="editarEquipo(${eq.id})">
+                    <button class="btn btn-sm btn-outline-secondary me-1 rounded-2" title="Editar" onclick="editarEquipo(${eq.id})">
                         <i class="bi bi-pencil-square"></i>
                     </button>
-                    <button class="btn btn-sm btn-outline-danger" title="Eliminar" onclick="eliminarEquipo(${eq.id})">
+                    <button class="btn btn-sm btn-outline-danger rounded-2" title="Eliminar" onclick="eliminarEquipo(${eq.id})">
                         <i class="bi bi-trash"></i>
                     </button>
                 </td>
             </tr>
         `;
-    }).join('');
+    });
+    tbody.innerHTML = html;
 }
 
 function filtrarTabla() {
-    const textoBuscado = (document.getElementById('buscador')?.value || '').trim().toLocaleLowerCase();
-    const filtrados = inventarioGlobal.filter(eq =>
-        `${eq.sku} ${eq.categoria} ${eq.marca} ${eq.modelo}`.toLocaleLowerCase().includes(textoBuscado)
-    );
-    renderizarTabla(filtrados);
+    const input = document.getElementById('buscador');
+    const textoBuscado = (input ? input.value : '').trim().toLocaleLowerCase();
+    const equiposFiltrados = inventarioGlobal.filter(eq => {
+        const descripcion = `${eq.sku} ${eq.categoria} ${eq.marca} ${eq.modelo}`.toLocaleLowerCase();
+        return descripcion.includes(textoBuscado);
+    });
+    renderizarTabla(equiposFiltrados);
 }
 
 function abrirModal() {
-    document.getElementById('formEquipo')?.reset();
+    const form = document.getElementById('formEquipo');
+    if (form) form.reset();
     document.getElementById('eq_id').value = '';
     document.getElementById('tituloModal').textContent = 'Registrar Nuevo Equipo';
     if (modalEquipoBS) modalEquipoBS.show();
@@ -126,63 +165,54 @@ function editarEquipo(id) {
     if (modalEquipoBS) modalEquipoBS.show();
 }
 
-async function guardarEquipo(e) {
+function guardarEquipo(e) {
     if (e) e.preventDefault();
 
     const id = document.getElementById('eq_id').value;
-    const payload = {
-        sku: document.getElementById('eq_sku').value.trim(),
-        categoria: document.getElementById('eq_categoria').value,
-        marca: document.getElementById('eq_marca').value.trim(),
-        modelo: document.getElementById('eq_modelo').value.trim(),
-        precio_unitario: parseFloat(document.getElementById('eq_precio').value),
-        stock: parseInt(document.getElementById('eq_stock').value, 10)
-    };
+    const sku = document.getElementById('eq_sku').value.trim();
+    const categoria = document.getElementById('eq_categoria').value;
+    const marca = document.getElementById('eq_marca').value.trim();
+    const modelo = document.getElementById('eq_modelo').value.trim();
+    const precio_unitario = parseFloat(document.getElementById('eq_precio').value);
+    const stock = parseInt(document.getElementById('eq_stock').value, 10);
 
-    if (!payload.sku || !payload.categoria || !payload.marca || !payload.modelo || isNaN(payload.precio_unitario) || isNaN(payload.stock)) {
-        alert('Complete todos los campos correctamente.');
+    if (!sku || !categoria || !marca || !modelo || isNaN(precio_unitario) || isNaN(stock)) {
+        alert('Complete todos los campos del equipo correctamente.');
         return;
     }
 
-    const url = id
-        ? `${SUPABASE_URL}/rest/v1/equipos?id=eq.${id}`
-        : `${SUPABASE_URL}/rest/v1/equipos`;
+    let lista = obtenerEquiposStorage();
 
-    const res = await fetch(url, {
-        method: id ? 'PATCH' : 'POST',
-        headers: HEADERS_DB,
-        body: JSON.stringify(payload)
-    });
-
-    if (!res.ok) {
-        alert('Error al guardar el equipo (verifique que el SKU no esté repetido).');
-        return;
+    if (id) {
+        lista = lista.map(item => Number(item.id) === Number(id)
+            ? { ...item, sku, categoria, marca, modelo, precio_unitario, stock }
+            : item
+        );
+    } else {
+        if (lista.some(item => item.sku.toLowerCase() === sku.toLowerCase())) {
+            alert('Ya existe un equipo con ese SKU.');
+            return;
+        }
+        const nuevoId = lista.length > 0 ? Math.max(...lista.map(i => Number(i.id))) + 1 : 1;
+        lista.unshift({ id: nuevoId, sku, categoria, marca, modelo, precio_unitario, stock });
     }
 
-    await cargarEquipos();
+    guardarEquiposStorage(lista);
+    cargarEquipos();
     if (modalEquipoBS) modalEquipoBS.hide();
 }
 
-async function eliminarEquipo(id) {
-    if (!confirm('¿Seguro que deseas eliminar este equipo de la base de datos?')) return;
-
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/equipos?id=eq.${id}`, {
-        method: 'DELETE',
-        headers: HEADERS_DB
-    });
-
-    if (!res.ok) {
-        alert('No se puede eliminar este equipo porque ya tiene facturas asociadas.');
-        return;
-    }
-
+function eliminarEquipo(id) {
+    if (!confirm('¿Seguro que deseas eliminar este equipo del inventario?')) return;
+    const lista = obtenerEquiposStorage().filter(item => Number(item.id) !== Number(id));
+    guardarEquiposStorage(lista);
     carrito.delete(Number(id));
-    await cargarEquipos();
+    cargarEquipos();
     renderizarCarrito();
 }
 
 // =========================================================================
-// CARRITO DE COMPRAS Y FACTURACIÓN EN SUPABASE
+// CARRITO DE COMPRAS Y GENERACIÓN DE FACTURA
 // =========================================================================
 function agregarAlCarrito(id) {
     const equipo = inventarioGlobal.find(eq => Number(eq.id) === Number(id));
@@ -227,13 +257,14 @@ function renderizarCarrito() {
     if (!cuerpo) return;
 
     if (carrito.size === 0) {
-        cuerpo.innerHTML = '<tr><td colspan="6" class="text-center text-muted">El carrito está vacío.</td></tr>';
+        cuerpo.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">El carrito está vacío.</td></tr>';
         if (totalEl) totalEl.textContent = '$0.00';
         if (btnFacturar) btnFacturar.disabled = true;
         return;
     }
 
     if (btnFacturar) btnFacturar.disabled = false;
+
     let total = 0;
     let html = '';
 
@@ -244,17 +275,17 @@ function renderizarCarrito() {
 
         html += `
             <tr>
-                <td class="fw-bold">${escaparHTML(item.equipo.sku)}</td>
-                <td>${escaparHTML(item.equipo.marca)} ${escaparHTML(item.equipo.modelo)}</td>
-                <td>$${precio.toFixed(2)}</td>
+                <td><span class="mono-code">${escaparHTML(item.equipo.sku)}</span></td>
+                <td class="small fw-semibold">${escaparHTML(item.equipo.marca)} ${escaparHTML(item.equipo.modelo)}</td>
+                <td class="small">$${precio.toFixed(2)}</td>
                 <td>
                     <input type="number" class="form-control form-control-sm" min="1" max="${item.equipo.stock}"
                            value="${item.cantidad}" onchange="actualizarCantidad(${id}, this.value)">
                 </td>
-                <td class="fw-bold">$${subtotal.toFixed(2)}</td>
+                <td class="fw-bold small">$${subtotal.toFixed(2)}</td>
                 <td class="text-end">
-                    <button class="btn btn-sm btn-outline-danger" onclick="quitarDelCarrito(${id})">
-                        <i class="bi bi-x-lg"></i>
+                    <button class="btn btn-sm btn-outline-danger py-0 px-1" onclick="quitarDelCarrito(${id})">
+                        <i class="bi bi-x"></i>
                     </button>
                 </td>
             </tr>
@@ -265,194 +296,198 @@ function renderizarCarrito() {
     if (totalEl) totalEl.textContent = `$${total.toFixed(2)}`;
 }
 
-async function generarFactura() {
-    if (carrito.size === 0) return;
-
-    const btnFacturar = document.getElementById('btnFacturar');
-    btnFacturar.disabled = true;
+function generarFactura() {
+    if (carrito.size === 0) {
+        alert('Agrega al menos un equipo al carrito.');
+        return;
+    }
 
     const inputCliente = document.getElementById('clienteCarrito');
     const cliente = (inputCliente && inputCliente.value.trim() !== '') ? inputCliente.value.trim() : 'Consumidor Final';
 
+    let equipos = obtenerEquiposStorage();
+    let detalles = [];
     let total = 0;
-    carrito.forEach(item => {
-        total += Number(item.equipo.precio_unitario) * item.cantidad;
+
+    carrito.forEach((item, id) => {
+        const eqDB = equipos.find(e => Number(e.id) === Number(id));
+        if (eqDB) {
+            eqDB.stock = Math.max(0, Number(eqDB.stock) - item.cantidad);
+            const subtotal = Number(eqDB.precio_unitario) * item.cantidad;
+            total += subtotal;
+            detalles.push({
+                sku: eqDB.sku,
+                equipo: `${eqDB.marca} ${eqDB.modelo}`,
+                cantidad: item.cantidad,
+                precio_unitario: Number(eqDB.precio_unitario),
+                subtotal
+            });
+        }
     });
 
-    // 1. Insertar cabecera de cotización en Supabase
-    const resCot = await fetch(`${SUPABASE_URL}/rest/v1/cotizaciones`, {
-        method: 'POST',
-        headers: HEADERS_DB,
-        body: JSON.stringify({ nombre_cliente: cliente, total })
-    });
+    guardarEquiposStorage(equipos);
 
-    if (!resCot.ok) {
-        alert('Error al registrar la cotización.');
-        btnFacturar.disabled = false;
-        return;
-    }
+    const cotizaciones = obtenerCotizacionesStorage();
+    const nuevoId = cotizaciones.length > 0 ? Math.max(...cotizaciones.map(c => Number(c.id))) + 1 : 1;
 
-    const [ventaCreada] = await resCot.json();
-    const nuevaId = ventaCreada.id;
+    const nuevaVenta = {
+        id: nuevoId,
+        nombre_cliente: cliente,
+        fecha: obtenerFechaActual(),
+        total,
+        detalles
+    };
 
-    // 2. Insertar detalles y descontar stock en Supabase
-    const filasDetalle = [];
-    for (const [id, item] of carrito.entries()) {
-        const precio = Number(item.equipo.precio_unitario);
-        filasDetalle.push({
-            cotizacion_id: nuevaId,
-            equipo_id: id,
-            cantidad: item.cantidad,
-            precio_linea: precio * item.cantidad
-        });
-
-        const nuevoStock = Math.max(0, Number(item.equipo.stock) - item.cantidad);
-        await fetch(`${SUPABASE_URL}/rest/v1/equipos?id=eq.${id}`, {
-            method: 'PATCH',
-            headers: HEADERS_DB,
-            body: JSON.stringify({ stock: nuevoStock })
-        });
-    }
-
-    await fetch(`${SUPABASE_URL}/rest/v1/detalles_cotizacion`, {
-        method: 'POST',
-        headers: HEADERS_DB,
-        body: JSON.stringify(filasDetalle)
-    });
+    cotizaciones.unshift(nuevaVenta);
+    guardarCotizacionesStorage(cotizaciones);
 
     carrito.clear();
     if (inputCliente) inputCliente.value = '';
-    await cargarEquipos();
+    cargarEquipos();
     renderizarCarrito();
 
     const mensaje = document.getElementById('mensajeCarrito');
     if (mensaje) {
         mensaje.innerHTML = `
-            <div class="alert alert-success mb-0">
-                <div class="fw-bold mb-2">Compra registrada en base de datos.</div>
-                <button type="button" class="btn btn-sm btn-outline-danger me-2" onclick="descargarFacturaPDF(${nuevaId})">
-                    <i class="bi bi-file-earmark-pdf me-1"></i>Descargar factura PDF #${nuevaId}
-                </button>
-                <button type="button" class="btn btn-sm btn-outline-success" onclick="descargarFacturaExcel(${nuevaId})">
-                    <i class="bi bi-file-earmark-excel me-1"></i>Descargar factura Excel #${nuevaId}
-                </button>
+            <div class="alert alert-success mb-0 rounded-3">
+                <div class="fw-bold mb-2 small"><i class="bi bi-check-circle-fill me-1"></i>Compra registrada (#${nuevoId}).</div>
+                <div class="d-flex gap-2 flex-wrap">
+                    <button type="button" class="btn btn-sm btn-outline-danger" onclick="descargarFacturaPDF(${nuevoId})">
+                        <i class="bi bi-file-earmark-pdf me-1"></i>Factura PDF
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-success" onclick="descargarFacturaExcel(${nuevoId})">
+                        <i class="bi bi-file-earmark-excel me-1"></i>Factura Excel
+                    </button>
+                </div>
             </div>
         `;
     }
 }
 
 // =========================================================================
-// HISTORIAL Y EXPORTACIÓN DESDE SUPABASE
+// HISTORIAL Y EXPORTACIÓN DE REPORTES
 // =========================================================================
-async function verHistorial() {
+function verHistorial() {
+    const cotizaciones = obtenerCotizacionesStorage();
     const tbody = document.getElementById('tablaHistorial');
-    tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">Cargando historial...</td></tr>';
-    if (modalHistorialBS) modalHistorialBS.show();
-
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/cotizaciones?select=*&order=id.desc`, {
-        headers: HEADERS_DB
-    });
-    const cotizaciones = res.ok ? await res.json() : [];
-
-    if (cotizaciones.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">No hay cotizaciones registradas.</td></tr>';
-        return;
+    if (tbody) {
+        if (cotizaciones.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-4">No hay cotizaciones registradas.</td></tr>';
+        } else {
+            tbody.innerHTML = cotizaciones.map(c => `
+                <tr>
+                    <td><span class="mono-code">#${c.id}</span></td>
+                    <td class="fw-semibold">${escaparHTML(c.nombre_cliente)}</td>
+                    <td class="small text-muted">${escaparHTML(c.fecha)}</td>
+                    <td class="fw-bold text-success">$${Number(c.total).toFixed(2)}</td>
+                    <td class="text-center">
+                        <button type="button" class="btn btn-sm btn-outline-danger me-1" onclick="descargarFacturaPDF(${c.id})" title="Factura PDF">
+                            <i class="bi bi-file-earmark-pdf"></i>
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-success" onclick="descargarFacturaExcel(${c.id})" title="Factura Excel">
+                            <i class="bi bi-file-earmark-excel"></i>
+                        </button>
+                    </td>
+                </tr>
+            `).join('');
+        }
     }
-
-    tbody.innerHTML = cotizaciones.map(c => `
-        <tr>
-            <td>${c.id}</td>
-            <td>${escaparHTML(c.nombre_cliente)}</td>
-            <td>${escaparHTML(c.fecha.replace('T', ' ').substring(0, 19))}</td>
-            <td class="fw-bold">$${Number(c.total).toFixed(2)}</td>
-            <td class="text-center">
-                <button type="button" class="btn btn-sm btn-outline-danger me-1" onclick="descargarFacturaPDF(${c.id})">
-                    <i class="bi bi-file-earmark-pdf"></i>
-                </button>
-                <button type="button" class="btn btn-sm btn-outline-success" onclick="descargarFacturaExcel(${c.id})">
-                    <i class="bi bi-file-earmark-excel"></i>
-                </button>
-            </td>
-        </tr>
-    `).join('');
+    if (modalHistorialBS) modalHistorialBS.show();
 }
 
-async function obtenerDetalleVenta(id) {
-    const res = await fetch(
-        `${SUPABASE_URL}/rest/v1/cotizaciones?id=eq.${id}&select=*,detalles_cotizacion(cantidad,precio_linea,equipos(sku,marca,modelo,precio_unitario))`,
-        { headers: HEADERS_DB }
-    );
-    const data = await res.json();
-    return data[0] || null;
-}
-
-async function descargarFacturaPDF(id) {
-    const venta = await obtenerDetalleVenta(id);
+function descargarFacturaPDF(id) {
+    const venta = obtenerCotizacionesStorage().find(c => Number(c.id) === Number(id));
     if (!venta) return;
 
-    const filas = venta.detalles_cotizacion.map(d => `
+    const filas = venta.detalles.map(d => `
         <tr>
-            <td>${escaparHTML(d.equipos.sku)}</td>
-            <td>${escaparHTML(d.equipos.marca)} ${escaparHTML(d.equipos.modelo)}</td>
+            <td>${escaparHTML(d.sku)}</td>
+            <td>${escaparHTML(d.equipo)}</td>
             <td style="text-align:right">${d.cantidad}</td>
-            <td style="text-align:right">$${Number(d.equipos.precio_unitario).toFixed(2)}</td>
-            <td style="text-align:right">$${Number(d.precio_linea).toFixed(2)}</td>
+            <td style="text-align:right">$${Number(d.precio_unitario).toFixed(2)}</td>
+            <td style="text-align:right">$${Number(d.subtotal).toFixed(2)}</td>
         </tr>
     `).join('');
 
     const ventana = window.open('', '_blank', 'width=850,height=650');
     ventana.document.write(`
-        <!doctype html><html lang="es"><head><meta charset="utf-8"><title>Factura #${venta.id}</title>
-        <style>body{font-family:Arial,sans-serif;padding:30px;color:#24312a}h1{color:#005a2b}table{width:100%;border-collapse:collapse;margin-top:20px}th{background:#005a2b;color:#fff;padding:9px;text-align:left}td{padding:9px;border:1px solid #d8e0da}.total{text-align:right;font-size:18px;font-weight:bold;margin-top:20px}</style>
-        </head><body><h1>CotizaTech</h1><div>Factura de compra</div>
-        <p><strong>Cliente:</strong> ${escaparHTML(venta.nombre_cliente)}<br><strong>Fecha:</strong> ${escaparHTML(venta.fecha.replace('T', ' ').substring(0, 19))}<br><strong>Factura N.º:</strong> ${venta.id}</p>
-        <table><thead><tr><th>SKU</th><th>Equipo</th><th style="text-align:right">Cantidad</th><th style="text-align:right">Precio unitario</th><th style="text-align:right">Subtotal</th></tr></thead><tbody>${filas}</tbody></table>
+        <!doctype html>
+        <html lang="es"><head><meta charset="utf-8"><title>Factura #${venta.id}</title>
+        <style>
+            body{font-family:Arial,sans-serif;padding:30px;color:#24312a}
+            h1{color:#005a2b;margin-bottom:4px}
+            table{width:100%;border-collapse:collapse;margin-top:20px}
+            th{background:#005a2b;color:#fff;padding:9px;text-align:left}
+            td{padding:9px;border:1px solid #d8e0da}
+            .total{text-align:right;font-size:18px;font-weight:bold;margin-top:20px}
+        </style></head><body>
+        <h1>CotizaTech</h1><div>Factura de compra</div>
+        <p><strong>Cliente:</strong> ${escaparHTML(venta.nombre_cliente)}<br>
+        <strong>Fecha:</strong> ${escaparHTML(venta.fecha)}<br>
+        <strong>Factura N.º:</strong> ${venta.id}</p>
+        <table><thead><tr><th>SKU</th><th>Equipo</th><th style="text-align:right">Cantidad</th><th style="text-align:right">Precio unitario</th><th style="text-align:right">Subtotal</th></tr></thead>
+        <tbody>${filas}</tbody></table>
         <div class="total">Total: $${Number(venta.total).toFixed(2)}</div>
-        <script>window.onload = () => window.print();<\/script></body></html>
+        <script>window.onload = () => window.print();<\/script>
+        </body></html>
     `);
     ventana.document.close();
 }
 
-async function descargarFacturaExcel(id) {
-    const venta = await obtenerDetalleVenta(id);
+function descargarFacturaExcel(id) {
+    const venta = obtenerCotizacionesStorage().find(c => Number(c.id) === Number(id));
     if (!venta) return;
 
     let csv = '\uFEFFCotizaTech - Factura de compra\n';
-    csv += `Factura N.,${venta.id}\nCliente,"${venta.nombre_cliente}"\nFecha,${venta.fecha.replace('T', ' ').substring(0, 19)}\n\n`;
+    csv += `Factura N.,${venta.id}\nCliente,"${venta.nombre_cliente}"\nFecha,${venta.fecha}\n\n`;
     csv += 'SKU,Equipo,Cantidad,Precio unitario,Subtotal\n';
-    venta.detalles_cotizacion.forEach(d => {
-        csv += `"${d.equipos.sku}","${d.equipos.marca} ${d.equipos.modelo}",${d.cantidad},${Number(d.equipos.precio_unitario).toFixed(2)},${Number(d.precio_linea).toFixed(2)}\n`;
+    venta.detalles.forEach(d => {
+        csv += `"${d.sku}","${d.equipo}",${d.cantidad},${Number(d.precio_unitario).toFixed(2)},${Number(d.subtotal).toFixed(2)}\n`;
     });
     csv += `,,,TOTAL,${Number(venta.total).toFixed(2)}\n`;
+
     descargarCSV(csv, `factura_${venta.id}.csv`);
 }
 
-async function exportarExcel() {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/cotizaciones?select=*&order=id.desc`, { headers: HEADERS_DB });
-    const ventas = res.ok ? await res.json() : [];
+function exportarExcel() {
+    const ventas = obtenerCotizacionesStorage();
     let csv = '\uFEFFN.,Cliente,Fecha,Total\n';
     ventas.forEach(v => {
-        csv += `${v.id},"${v.nombre_cliente}",${v.fecha.replace('T', ' ').substring(0, 19)},${Number(v.total).toFixed(2)}\n`;
+        csv += `${v.id},"${v.nombre_cliente}",${v.fecha},${Number(v.total).toFixed(2)}\n`;
     });
     descargarCSV(csv, `cotizatech_ventas_${Date.now()}.csv`);
 }
 
-async function exportarPDF() {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/cotizaciones?select=*&order=id.desc`, { headers: HEADERS_DB });
-    const ventas = res.ok ? await res.json() : [];
+function exportarPDF() {
+    const ventas = obtenerCotizacionesStorage();
     const totalGeneral = ventas.reduce((acc, v) => acc + Number(v.total), 0);
     const filas = ventas.map(v => `
-        <tr><td>${v.id}</td><td>${escaparHTML(v.nombre_cliente)}</td><td>${escaparHTML(v.fecha.replace('T', ' ').substring(0, 19))}</td><td style="text-align:right">$${Number(v.total).toFixed(2)}</td></tr>
+        <tr>
+            <td>${v.id}</td>
+            <td>${escaparHTML(v.nombre_cliente)}</td>
+            <td>${escaparHTML(v.fecha)}</td>
+            <td style="text-align:right">$${Number(v.total).toFixed(2)}</td>
+        </tr>
     `).join('');
 
     const ventana = window.open('', '_blank', 'width=850,height=650');
     ventana.document.write(`
-        <!doctype html><html lang="es"><head><meta charset="utf-8"><title>Reporte de Ventas</title>
-        <style>body{font-family:Arial,sans-serif;padding:30px;color:#24312a}h1{color:#005a2b}table{width:100%;border-collapse:collapse;margin-top:20px}th{background:#005a2b;color:#fff;padding:9px;text-align:left}td{padding:9px;border:1px solid #d8e0da}.resumen{text-align:right;font-weight:bold;margin-top:18px}</style>
-        </head><body><h1>CotizaTech - Reporte de ventas</h1>
-        <table><thead><tr><th>N.º</th><th>Cliente</th><th>Fecha</th><th style="text-align:right">Total</th></tr></thead><tbody>${filas}</tbody></table>
+        <!doctype html>
+        <html lang="es"><head><meta charset="utf-8"><title>Reporte de Ventas</title>
+        <style>
+            body{font-family:Arial,sans-serif;padding:30px;color:#24312a}
+            h1{color:#005a2b}
+            table{width:100%;border-collapse:collapse;margin-top:20px}
+            th{background:#005a2b;color:#fff;padding:9px;text-align:left}
+            td{padding:9px;border:1px solid #d8e0da}
+            .resumen{text-align:right;font-weight:bold;margin-top:18px}
+        </style></head><body>
+        <h1>CotizaTech - Reporte de ventas</h1>
+        <table><thead><tr><th>N.º</th><th>Cliente</th><th>Fecha</th><th style="text-align:right">Total</th></tr></thead>
+        <tbody>${filas}</tbody></table>
         <div class="resumen">Ventas registradas: ${ventas.length} | Total: $${totalGeneral.toFixed(2)}</div>
-        <script>window.onload = () => window.print();<\/script></body></html>
+        <script>window.onload = () => window.print();<\/script>
+        </body></html>
     `);
     ventana.document.close();
 }
